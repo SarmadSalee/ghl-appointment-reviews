@@ -1,0 +1,1 @@
+﻿# ghl-appointment-reviews
