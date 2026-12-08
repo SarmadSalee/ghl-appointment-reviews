@@ -1,0 +1,536 @@
+{
+  "name": "GHL Appointments and Reviews",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ghl-appointment-booked",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Booking Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "ghl-appointment-booked-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst booking = {\n  contactId: body.contactId || body.contact?.id || body.customerId || '',\n  firstName: body.firstName || body.contact?.firstName || body.customerName?.split(' ')[0] || 'Customer',\n  lastName: body.lastName || body.contact?.lastName || body.customerName?.split(' ').slice(1).join(' ') || '',\n  email: (body.email || body.contact?.email || '').toLowerCase().trim(),\n  phone: body.phone || body.contact?.phone || '',\n  calendarId: body.calendarId || body.calendar?.id || '',\n  appointmentId: body.appointmentId || body.appointment?.id || body.eventId || '',\n  startTime: body.startTime || body.appointment?.startTime || body.start || body.date || '',\n  endTime: body.endTime || body.appointment?.endTime || body.end || '',\n  timezone: body.timezone || body.contact?.timezone || 'UTC',\n  serviceName: body.serviceName || body.appointment?.serviceName || body.service || 'Appointment',\n  status: body.status || body.appointment?.status || 'booked',\n  bookedAt: new Date().toISOString()\n};\nif (!booking.startTime) {\n  throw new Error('Appointment start time is required');\n}\nreturn [{ json: booking }];"
+      },
+      "id": "d1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Parse Booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GOOGLE_CALENDAR_ACCESS_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"summary\": \"{{ $json.serviceName }} — {{ $json.firstName }} {{ $json.lastName }}\",\n  \"description\": \"Appointment booked via GHL.\\nContact: {{ $json.firstName }} {{ $json.lastName }}\\nEmail: {{ $json.email }}\\nPhone: {{ $json.phone }}\\nGHL Contact ID: {{ $json.contactId }}\\nBooking Status: {{ $json.status }}\",\n  \"start\": {\n    \"dateTime\": \"{{ $json.startTime }}\",\n    \"timeZone\": {{ JSON.stringify($json.timezone) }}\n  },\n  \"end\": {\n    \"dateTime\": \"{{ $json.endTime || $json.startTime }}\",\n    \"timeZone\": {{ JSON.stringify($json.timezone) }}\n  },\n  \"attendees\": [\n    { \"email\": {{ JSON.stringify($json.email) }}, \"displayName\": \"{{ $json.firstName }} {{ $json.lastName }}\" }\n  ],\n  \"reminders\": {\n    \"useDefault\": false,\n    \"overrides\": [\n      { \"method\": \"email\", \"minutes\": 1440 },\n      { \"method\": \"email\", \"minutes\": 60 }\n    ]\n  },\n  \"extendedProperties\": {\n    \"private\": {\n      \"ghlContactId\": {{ JSON.stringify($json.contactId) }},\n      \"ghlAppointmentId\": {{ JSON.stringify($json.appointmentId) }}\n    }\n  }\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Create Calendar Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Parse Booking').first().json.contactId }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"message\": \"Hi {{ $('Parse Booking').first().json.firstName }}! Your {{ $('Parse Booking').first().json.serviceName }} is confirmed for {{ $('Parse Booking').first().json.startTime }}. We look forward to seeing you!\",\n  \"direction\": \"outgoing\"\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Send Confirmation SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/emails",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"to\": {{ JSON.stringify($('Parse Booking').first().json.email) }},\n  \"from\": {{ JSON.stringify($env.GHL_FROM_EMAIL || 'hello@yourcompany.com') }},\n  \"subject\": \"Appointment confirmed — {{ $('Parse Booking').first().json.serviceName }}\",\n  \"html\": \"<div style='font-family:Arial,sans-serif;max-width:600px;margin:0 auto'>\\n  <h2>Hi {{ $('Parse Booking').first().json.firstName }},</h2>\\n  <p>Your appointment is confirmed:</p>\\n  <ul>\\n    <li><strong>Service:</strong> {{ $('Parse Booking').first().json.serviceName }}</li>\\n    <li><strong>When:</strong> {{ $('Parse Booking').first().json.startTime }}</li>\\n    <li><strong>Timezone:</strong> {{ $('Parse Booking').first().json.timezone }}</li>\\n  </ul>\\n  <p>We'll send a reminder before your appointment.</p>\\n  <p>— The Team</p>\\n</div>\"\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Send Confirmation Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const booking = $('Parse Booking').first().json;\nconst start = new Date(booking.startTime);\nif (isNaN(start.getTime())) {\n  throw new Error('Invalid appointment start time');\n}\nconst now = new Date();\nconst msUntilReminder = start.getTime() - now.getTime() - (24 * 60 * 60 * 1000);\nconst waitSeconds = Math.max(10, Math.floor(msUntilReminder / 1000));\nreturn [{\n  json: {\n    ...booking,\n    waitSeconds,\n    reminderAt: new Date(start.getTime() - 24 * 60 * 60 * 1000).toISOString(),\n    reviewAt: new Date(start.getTime() + 2 * 60 * 60 * 1000).toISOString()\n  }\n}];"
+      },
+      "id": "d1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Calculate Wait Times",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ $json.reminderAt }}"
+      },
+      "id": "d1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Wait Until Day Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1320, 0],
+      "webhookId": "wait-day-before-appointment"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Parse Booking').first().json.contactId }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"message\": \"Reminder: Hi {{ $('Parse Booking').first().json.firstName }}, your {{ $('Parse Booking').first().json.serviceName }} is tomorrow at {{ $('Parse Booking').first().json.startTime }}. Reply CANCEL if you can't make it.\",\n  \"direction\": \"outgoing\"\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Send Pre-Visit Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 0],
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Parse Booking').first().json.contactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"customFields\": [],\n  \"tags\": [\"appointment-completed\", \"review-pending\"]\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0009-4000-8000-000000000009",
+      "name": "Update Status After Visit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, -120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ $('Calculate Wait Times').first().json.reviewAt }}"
+      },
+      "id": "d1b2c3d4-0010-4000-8000-000000000010",
+      "name": "Wait Until After Visit",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1760, 120],
+      "webhookId": "wait-after-appointment"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Parse Booking').first().json.contactId }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"message\": \"Hi {{ $('Parse Booking').first().json.firstName }}! Hope your {{ $('Parse Booking').first().json.serviceName }} went well. We'd love your feedback — leave a quick review: {{ $env.REVIEW_LINK || 'https://g.page/r/your-business/review' }}\",\n  \"direction\": \"outgoing\"\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Request Review SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1980, 120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/emails",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"to\": {{ JSON.stringify($('Parse Booking').first().json.email) }},\n  \"from\": {{ JSON.stringify($env.GHL_FROM_EMAIL || 'hello@yourcompany.com') }},\n  \"subject\": \"How was your {{ $('Parse Booking').first().json.serviceName }}?\",\n  \"html\": \"<div style='font-family:Arial,sans-serif;max-width:600px;margin:0 auto'>\\n  <h2>Hi {{ $('Parse Booking').first().json.firstName }},</h2>\\n  <p>Thanks for choosing us for your {{ $('Parse Booking').first().json.serviceName }}.</p>\\n  <p>We'd really appreciate a short review — it helps others find us:</p>\\n  <p><a href=\\\"{{ $env.REVIEW_LINK || 'https://g.page/r/your-business/review' }}\\\" style='background:#2563eb;color:#fff;padding:12px 24px;text-decoration:none;border-radius:6px;display:inline-block'>Leave a Review</a></p>\\n  <p>— The Team</p>\\n</div>\"\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Request Review Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 120],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Parse Booking').first().json.contactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\"review-requested\"]\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0013-4000-8000-000000000013",
+      "name": "Tag Review Requested",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2420, 120],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Parse Booking').first().json.contactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GHL_API_KEY }}"
+            },
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\"status-updated\", \"appointment-complete\"]\n}",
+        "options": {}
+      },
+      "id": "d1b2c3d4-0014-4000-8000-000000000014",
+      "name": "Final Status Update",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1980, -120],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Booking Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Booking": {
+      "main": [
+        [
+          {
+            "node": "Create Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Confirmation SMS": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Confirmation Email": {
+      "main": [
+        [
+          {
+            "node": "Calculate Wait Times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Wait Times": {
+      "main": [
+        [
+          {
+            "node": "Wait Until Day Before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until Day Before": {
+      "main": [
+        [
+          {
+            "node": "Send Pre-Visit Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Pre-Visit Reminder": {
+      "main": [
+        [
+          {
+            "node": "Update Status After Visit",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Wait Until After Visit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Status After Visit": {
+      "main": [
+        [
+          {
+            "node": "Final Status Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until After Visit": {
+      "main": [
+        [
+          {
+            "node": "Request Review SMS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Request Review Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Review SMS": {
+      "main": [
+        [
+          {
+            "node": "Tag Review Requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Review Email": {
+      "main": [
+        [
+          {
+            "node": "Tag Review Requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "automation"
+    },
+    {
+      "name": "ghl"
+    },
+    {
+      "name": "appointments"
+    },
+    {
+      "name": "reviews"
+    }
+  ]
+}
